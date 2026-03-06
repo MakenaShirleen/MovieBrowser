@@ -1,6 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import MovieCard from '../components/MovieCard';
-import { getPopularMovies, initApiKey } from '../services/api';
+import LoadingSpinner from '../components/LoadingSpinner';
+import ErrorDisplay from '../components/ErrorDisplay';
+import MovieCardSkeleton from '../components/MovieCardSkeleton';
+import { getPopularMovies, ApiError } from '../services/api';
 
 function HomePage() {
   const [movies, setMovies] = useState([]);
@@ -8,50 +11,92 @@ function HomePage() {
   const [error, setError] = useState(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   useEffect(() => {
     fetchPopularMovies();
   }, [currentPage]);
 
   const fetchPopularMovies = async () => {
-    try {
+    // If loading more, use loadingMore state instead of main loading
+    if (currentPage > 1) {
+      setLoadingMore(true);
+    } else {
       setLoading(true);
-      // Initialize API key first if needed
-      await initApiKey();
+    }
+    
+    try {
       const data = await getPopularMovies(currentPage);
-      setMovies(data.results);
+      setMovies(prevMovies => 
+        currentPage === 1 ? data.results : [...prevMovies, ...data.results]
+      );
       setTotalPages(data.total_pages);
       setError(null);
     } catch (err) {
-      setError('Failed to fetch movies. Please try again later.');
-      console.error(err);
+      let errorMessage = 'Failed to fetch movies.';
+      
+      if (err instanceof ApiError) {
+        if (err.status === 0) {
+          errorMessage = 'Network error. Please check your internet connection.';
+        } else if (err.status === 401) {
+          errorMessage = 'API key error. Please try again later.';
+        } else if (err.status === 429) {
+          errorMessage = 'Too many requests. Please wait a moment and try again.';
+        } else {
+          errorMessage = err.message;
+        }
+      }
+      
+      setError({ message: errorMessage, details: err });
+      console.error('Error fetching movies:', err);
     } finally {
       setLoading(false);
+      setLoadingMore(false);
     }
   };
 
-  const handlePageChange = (newPage) => {
-    setCurrentPage(newPage);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+  const handleRetry = () => {
+    setError(null);
+    setCurrentPage(1);
+    fetchPopularMovies();
   };
 
-  if (loading && movies.length === 0) {
+  const handleLoadMore = () => {
+    if (currentPage < totalPages && !loadingMore) {
+      setCurrentPage(prev => prev + 1);
+    }
+  };
+
+  // Show loading skeletons for initial load
+  if (loading) {
     return (
-      <div className="loading-container">
-        <div className="spinner"></div>
-        <p>Loading movies...</p>
+      <div className="home-page">
+        <div className="hero-section">
+          <h1>Welcome to MovieBrowser</h1>
+          <p>Discover the latest and greatest movies</p>
+          <div className="search-bar-skeleton"></div>
+        </div>
+        
+        <div className="movies-section">
+          <h2>Popular Movies</h2>
+          <div className="movies-grid">
+            {[...Array(20)].map((_, index) => (
+              <MovieCardSkeleton key={index} />
+            ))}
+          </div>
+        </div>
       </div>
     );
   }
 
+  // Show error display if there's an error
   if (error) {
     return (
-      <div className="error-container">
-        <p className="error-message">{error}</p>
-        <button onClick={fetchPopularMovies} className="retry-btn">
-          Try Again
-        </button>
-      </div>
+      <ErrorDisplay 
+        message={error.message}
+        onRetry={handleRetry}
+        details={error.details?.stack}
+      />
     );
   }
 
@@ -65,34 +110,41 @@ function HomePage() {
       <div className="movies-section">
         <h2>Popular Movies</h2>
         
-        <div className="movies-grid">
-          {movies.map(movie => (
-            <MovieCard key={movie.id} movie={movie} />
-          ))}
-        </div>
-
-        {totalPages > 1 && (
-          <div className="pagination">
-            <button
-              onClick={() => handlePageChange(currentPage - 1)}
-              disabled={currentPage === 1}
-              className="page-btn"
-            >
-              ← Previous
-            </button>
-            
-            <span className="page-info">
-              Page {currentPage} of {totalPages}
-            </span>
-            
-            <button
-              onClick={() => handlePageChange(currentPage + 1)}
-              disabled={currentPage === totalPages}
-              className="page-btn"
-            >
-              Next →
+        {movies.length === 0 ? (
+          <div className="no-results">
+            <p>No movies found. This is unexpected.</p>
+            <button onClick={handleRetry} className="retry-btn">
+              Try Again
             </button>
           </div>
+        ) : (
+          <>
+            <div className="movies-grid">
+              {movies.map(movie => (
+                <MovieCard key={movie.id} movie={movie} />
+              ))}
+            </div>
+
+            {/* Load More Button with Loading State */}
+            {currentPage < totalPages && (
+              <div className="load-more-container">
+                <button 
+                  onClick={handleLoadMore}
+                  disabled={loadingMore}
+                  className="load-more-btn"
+                >
+                  {loadingMore ? (
+                    <>
+                      <span className="spinner-small"></span>
+                      Loading more...
+                    </>
+                  ) : (
+                    'Load More Movies →'
+                  )}
+                </button>
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

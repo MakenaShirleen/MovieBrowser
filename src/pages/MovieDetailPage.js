@@ -1,47 +1,79 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { getMovieDetails, getImageUrl, IMAGE_SIZES, initApiKey } from '../services/api';
+import LoadingSpinner from '../components/LoadingSpinner';
+import ErrorDisplay from '../components/ErrorDisplay';
+import { getMovieDetails, getImageUrl, IMAGE_SIZES, ApiError } from '../services/api';
 
 function MovieDetailPage() {
   const { id } = useParams();
   const [movie, setMovie] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
     fetchMovieDetails();
-  }, [id]);
+  }, [id, retryCount]);
 
   const fetchMovieDetails = async () => {
+    setLoading(true);
     try {
-      setLoading(true);
-      await initApiKey();
       const data = await getMovieDetails(id);
       setMovie(data);
       setError(null);
     } catch (err) {
-      setError('Failed to fetch movie details. Please try again.');
-      console.error(err);
+      let errorMessage = 'Failed to fetch movie details.';
+      
+      if (err instanceof ApiError) {
+        if (err.status === 404) {
+          errorMessage = 'Movie not found. It may have been removed.';
+        } else if (err.status === 0) {
+          errorMessage = 'Network error. Please check your internet connection.';
+        } else if (err.status === 401) {
+          errorMessage = 'API key error. Please try again later.';
+        } else {
+          errorMessage = err.message;
+        }
+      }
+      
+      setError({ message: errorMessage, details: err });
+      console.error('Error fetching movie details:', err);
     } finally {
       setLoading(false);
     }
   };
 
+  const handleRetry = () => {
+    setRetryCount(prev => prev + 1);
+  };
+
   if (loading) {
     return (
-      <div className="loading-container">
-        <div className="spinner"></div>
-        <p>Loading movie details...</p>
+      <div className="movie-detail-loading">
+        <div className="loading-skeleton">
+          <div className="skeleton-backdrop"></div>
+          <div className="skeleton-content">
+            <div className="skeleton-poster-large"></div>
+            <div className="skeleton-info">
+              <div className="skeleton-title-large"></div>
+              <div className="skeleton-meta"></div>
+              <div className="skeleton-genres"></div>
+              <div className="skeleton-overview"></div>
+              <div className="skeleton-credits"></div>
+            </div>
+          </div>
+        </div>
       </div>
     );
   }
 
   if (error || !movie) {
     return (
-      <div className="error-container">
-        <p className="error-message">{error || 'Movie not found'}</p>
-        <Link to="/" className="home-btn">Go Home</Link>
-      </div>
+      <ErrorDisplay 
+        message={error?.message || 'Movie not found'}
+        onRetry={handleRetry}
+        details={error?.details?.stack}
+      />
     );
   }
 
@@ -81,7 +113,7 @@ function MovieDetailPage() {
           {movie.tagline && <p className="movie-tagline">{movie.tagline}</p>}
 
           <div className="movie-meta">
-            <span className="movie-year">{releaseYear}</span>
+            <span className="movie-year">📅 {releaseYear}</span>
             <span className="movie-rating">⭐ {rating}</span>
             <span className="movie-runtime">⏱️ {runtime}</span>
           </div>

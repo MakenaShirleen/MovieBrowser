@@ -1,7 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import MovieCard from '../components/MovieCard';
-import { searchMovies, initApiKey } from '../services/api';
+import LoadingSpinner from '../components/LoadingSpinner';
+import ErrorDisplay from '../components/ErrorDisplay';
+import MovieCardSkeleton from '../components/MovieCardSkeleton';
+import { searchMovies, ApiError } from '../services/api';
 
 function SearchPage() {
   const [searchParams] = useSearchParams();
@@ -13,52 +16,88 @@ function SearchPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalResults, setTotalResults] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   useEffect(() => {
     if (query) {
-      fetchSearchResults();
+      fetchSearchResults(1, true);
     }
-  }, [query, currentPage]);
+  }, [query]);
 
-  const fetchSearchResults = async () => {
-    try {
+  const fetchSearchResults = async (page = currentPage, reset = false) => {
+    if (page > 1) {
+      setLoadingMore(true);
+    } else {
       setLoading(true);
-      await initApiKey();
-      const data = await searchMovies(query, currentPage);
-      setMovies(data.results);
+    }
+    
+    try {
+      const data = await searchMovies(query, page);
+      
+      setMovies(prevMovies => 
+        reset ? data.results : [...prevMovies, ...data.results]
+      );
       setTotalPages(data.total_pages);
       setTotalResults(data.total_results);
+      setCurrentPage(page);
       setError(null);
     } catch (err) {
-      setError('Failed to search movies. Please try again.');
-      console.error(err);
+      let errorMessage = 'Failed to search movies.';
+      
+      if (err instanceof ApiError) {
+        if (err.status === 0) {
+          errorMessage = 'Network error. Please check your internet connection.';
+        } else if (err.status === 401) {
+          errorMessage = 'API key error. Please try again later.';
+        } else if (err.status === 429) {
+          errorMessage = 'Too many requests. Please wait a moment and try again.';
+        } else {
+          errorMessage = err.message;
+        }
+      }
+      
+      setError({ message: errorMessage, details: err });
+      console.error('Error searching movies:', err);
     } finally {
       setLoading(false);
+      setLoadingMore(false);
     }
   };
 
-  const handlePageChange = (newPage) => {
-    setCurrentPage(newPage);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+  const handleRetry = () => {
+    setError(null);
+    fetchSearchResults(1, true);
+  };
+
+  const handleLoadMore = () => {
+    if (currentPage < totalPages && !loadingMore) {
+      fetchSearchResults(currentPage + 1, false);
+    }
   };
 
   if (loading) {
     return (
-      <div className="loading-container">
-        <div className="spinner"></div>
-        <p>Searching for "{query}"...</p>
+      <div className="search-page">
+        <div className="search-header">
+          <h1>Searching for "{query}"</h1>
+          <div className="search-stats-skeleton"></div>
+        </div>
+        <div className="movies-grid">
+          {[...Array(20)].map((_, index) => (
+            <MovieCardSkeleton key={index} />
+          ))}
+        </div>
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="error-container">
-        <p className="error-message">{error}</p>
-        <button onClick={fetchSearchResults} className="retry-btn">
-          Try Again
-        </button>
-      </div>
+      <ErrorDisplay 
+        message={error.message}
+        onRetry={handleRetry}
+        details={error.details?.stack}
+      />
     );
   }
 
@@ -66,12 +105,21 @@ function SearchPage() {
     <div className="search-page">
       <div className="search-header">
         <h1>Search Results for "{query}"</h1>
-        <p>Found {totalResults} movies</p>
+        <p className="search-stats">
+          Found {totalResults.toLocaleString()} movies
+          {totalPages > 1 && ` • Page ${currentPage} of ${totalPages}`}
+        </p>
       </div>
 
       {movies.length === 0 ? (
         <div className="no-results">
-          <p>No movies found. Try a different search term.</p>
+          <div className="no-results-icon">🔍</div>
+          <h2>No movies found</h2>
+          <p>We couldn't find any movies matching "{query}"</p>
+          <p className="no-results-tip">Try different keywords or check your spelling</p>
+          <button onClick={() => window.history.back()} className="back-btn">
+            ← Go Back
+          </button>
         </div>
       ) : (
         <>
@@ -81,26 +129,21 @@ function SearchPage() {
             ))}
           </div>
 
-          {totalPages > 1 && (
-            <div className="pagination">
-              <button
-                onClick={() => handlePageChange(currentPage - 1)}
-                disabled={currentPage === 1}
-                className="page-btn"
+          {currentPage < totalPages && (
+            <div className="load-more-container">
+              <button 
+                onClick={handleLoadMore}
+                disabled={loadingMore}
+                className="load-more-btn"
               >
-                ← Previous
-              </button>
-              
-              <span className="page-info">
-                Page {currentPage} of {totalPages}
-              </span>
-              
-              <button
-                onClick={() => handlePageChange(currentPage + 1)}
-                disabled={currentPage === totalPages}
-                className="page-btn"
-              >
-                Next →
+                {loadingMore ? (
+                  <>
+                    <span className="spinner-small"></span>
+                    Loading more...
+                  </>
+                ) : (
+                  'Load More Results →'
+                )}
               </button>
             </div>
           )}
