@@ -1,46 +1,84 @@
-import React, { useState, useEffect } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import MovieCard from '../components/MovieCard';
 import LoadingSpinner from '../components/LoadingSpinner';
 import ErrorDisplay from '../components/ErrorDisplay';
 import MovieCardSkeleton from '../components/MovieCardSkeleton';
+import Pagination from '../components/Pagination';
+import useDebounce from '../hooks/useDebounce';
 import { searchMovies, ApiError } from '../services/api';
 
 function SearchPage() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
   const query = searchParams.get('q') || '';
+  const page = parseInt(searchParams.get('page') || '1');
   
+  const [searchInput, setSearchInput] = useState(query);
   const [movies, setMovies] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalResults, setTotalResults] = useState(0);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [searchHistory, setSearchHistory] = useState([]);
+  
+  const debouncedSearch = useDebounce(searchInput, 500); // 500ms debounce
+  const isFirstRender = useRef(true);
 
+  // Load search history from localStorage
   useEffect(() => {
-    if (query) {
-      fetchSearchResults(1, true);
+    const saved = localStorage.getItem('searchHistory');
+    if (saved) {
+      setSearchHistory(JSON.parse(saved).slice(0, 10));
     }
-  }, [query]);
+  }, []);
 
-  const fetchSearchResults = async (page = currentPage, reset = false) => {
-    if (page > 1) {
-      setLoadingMore(true);
-    } else {
-      setLoading(true);
+  // Save search history to localStorage
+  useEffect(() => {
+    if (searchHistory.length > 0) {
+      localStorage.setItem('searchHistory', JSON.stringify(searchHistory.slice(0, 10)));
     }
+  }, [searchHistory]);
+
+  // Update URL when debounced search changes
+  useEffect(() => {
+    if (isFirstRender.current) {
+      isFirstRender.current = false;
+      return;
+    }
+
+    if (debouncedSearch.trim()) {
+      // Add to search history
+      setSearchHistory(prev => {
+        const newHistory = [debouncedSearch, ...prev.filter(s => s !== debouncedSearch)];
+        return newHistory.slice(0, 10);
+      });
+      
+      setSearchParams({ q: debouncedSearch, page: 1 });
+    } else if (debouncedSearch === '') {
+      navigate('/');
+    }
+  }, [debouncedSearch, setSearchParams, navigate]);
+
+  // Fetch search results
+  const fetchSearchResults = useCallback(async (searchQuery, pageNum) => {
+    if (!searchQuery.trim()) {
+      setMovies([]);
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
     
     try {
-      const data = await searchMovies(query, page);
-      
-      setMovies(prevMovies => 
-        reset ? data.results : [...prevMovies, ...data.results]
-      );
+      const data = await searchMovies(searchQuery, pageNum);
+      setMovies(data.results);
       setTotalPages(data.total_pages);
       setTotalResults(data.total_results);
-      setCurrentPage(page);
-      setError(null);
+      
+      // Scroll to top
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       let errorMessage = 'Failed to search movies.';
       
@@ -60,28 +98,59 @@ function SearchPage() {
       console.error('Error searching movies:', err);
     } finally {
       setLoading(false);
-      setLoadingMore(false);
     }
+  }, []);
+
+  useEffect(() => {
+    if (query) {
+      fetchSearchResults(query, page);
+    }
+  }, [query, page, fetchSearchResults]);
+
+  const handlePageChange = (newPage) => {
+    setSearchParams({ q: query, page: newPage });
   };
 
   const handleRetry = () => {
-    setError(null);
-    fetchSearchResults(1, true);
+    fetchSearchResults(query, page);
   };
 
-  const handleLoadMore = () => {
-    if (currentPage < totalPages && !loadingMore) {
-      fetchSearchResults(currentPage + 1, false);
-    }
+  const handleSearchInputChange = (e) => {
+    setSearchInput(e.target.value);
   };
 
-  if (loading) {
+  const handleHistoryClick = (historyQuery) => {
+    setSearchInput(historyQuery);
+  };
+
+  const clearSearchHistory = () => {
+    setSearchHistory([]);
+    localStorage.removeItem('searchHistory');
+  };
+
+  // Show loading state
+  if (loading && !movies.length) {
     return (
       <div className="search-page">
         <div className="search-header">
-          <h1>Searching for "{query}"</h1>
-          <div className="search-stats-skeleton"></div>
+          <h1>Search Movies</h1>
+          <div className="search-box">
+            <input
+              type="text"
+              value={searchInput}
+              onChange={handleSearchInputChange}
+              placeholder="Type to search..."
+              className="search-input-large"
+              autoFocus
+            />
+          </div>
+          {query && (
+            <div className="searching-indicator">
+              Searching for "{query}"...
+            </div>
+          )}
         </div>
+        
         <div className="movies-grid">
           {[...Array(20)].map((_, index) => (
             <MovieCardSkeleton key={index} />
@@ -91,6 +160,7 @@ function SearchPage() {
     );
   }
 
+  // Show error
   if (error) {
     return (
       <ErrorDisplay 
@@ -104,48 +174,84 @@ function SearchPage() {
   return (
     <div className="search-page">
       <div className="search-header">
-        <h1>Search Results for "{query}"</h1>
-        <p className="search-stats">
-          Found {totalResults.toLocaleString()} movies
-          {totalPages > 1 && ` • Page ${currentPage} of ${totalPages}`}
-        </p>
-      </div>
-
-      {movies.length === 0 ? (
-        <div className="no-results">
-          <div className="no-results-icon">🔍</div>
-          <h2>No movies found</h2>
-          <p>We couldn't find any movies matching "{query}"</p>
-          <p className="no-results-tip">Try different keywords or check your spelling</p>
-          <button onClick={() => window.history.back()} className="back-btn">
-            ← Go Back
-          </button>
+        <h1>Search Movies</h1>
+        
+        <div className="search-box">
+          <input
+            type="text"
+            value={searchInput}
+            onChange={handleSearchInputChange}
+            placeholder="Search for movies..."
+            className="search-input-large"
+            autoFocus
+          />
+          {searchInput && (
+            <button 
+              className="clear-search"
+              onClick={() => setSearchInput('')}
+            >
+              ✕
+            </button>
+          )}
         </div>
-      ) : (
-        <>
-          <div className="movies-grid">
-            {movies.map(movie => (
-              <MovieCard key={movie.id} movie={movie} />
-            ))}
-          </div>
 
-          {currentPage < totalPages && (
-            <div className="load-more-container">
-              <button 
-                onClick={handleLoadMore}
-                disabled={loadingMore}
-                className="load-more-btn"
-              >
-                {loadingMore ? (
-                  <>
-                    <span className="spinner-small"></span>
-                    Loading more...
-                  </>
-                ) : (
-                  'Load More Results →'
-                )}
+        {/* Search History */}
+        {searchHistory.length > 0 && !query && (
+          <div className="search-history">
+            <div className="history-header">
+              <span>Recent Searches</span>
+              <button onClick={clearSearchHistory} className="clear-history">
+                Clear
               </button>
             </div>
+            <div className="history-tags">
+              {searchHistory.map((item, index) => (
+                <button
+                  key={index}
+                  onClick={() => handleHistoryClick(item)}
+                  className="history-tag"
+                >
+                  {item} <span className="history-remove">✕</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {query && (
+        <>
+          <div className="search-results-header">
+            <h2>Results for "{query}"</h2>
+            <p className="search-stats">
+              Found {totalResults.toLocaleString()} movies
+              {totalPages > 1 && ` • Page ${page} of ${totalPages}`}
+            </p>
+          </div>
+
+          {movies.length === 0 ? (
+            <div className="no-results">
+              <div className="no-results-icon">🔍</div>
+              <h2>No movies found</h2>
+              <p>We couldn't find any movies matching "{query}"</p>
+              <p className="no-results-tip">Try different keywords or check your spelling</p>
+            </div>
+          ) : (
+            <>
+              <div className="movies-grid">
+                {movies.map(movie => (
+                  <MovieCard key={movie.id} movie={movie} />
+                ))}
+              </div>
+
+              {totalPages > 1 && (
+                <Pagination 
+                  currentPage={page}
+                  totalPages={totalPages}
+                  onPageChange={handlePageChange}
+                />
+              )}
+            </>
           )}
         </>
       )}

@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import MovieCard from '../components/MovieCard';
 import LoadingSpinner from '../components/LoadingSpinner';
 import ErrorDisplay from '../components/ErrorDisplay';
 import MovieCardSkeleton from '../components/MovieCardSkeleton';
+import Pagination from '../components/Pagination';
 import { getPopularMovies, ApiError } from '../services/api';
 
 function HomePage() {
@@ -11,27 +12,20 @@ function HomePage() {
   const [error, setError] = useState(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [totalResults, setTotalResults] = useState(0);
 
-  useEffect(() => {
-    fetchPopularMovies();
-  }, [currentPage]);
-
-  const fetchPopularMovies = async () => {
-    // If loading more, use loadingMore state instead of main loading
-    if (currentPage > 1) {
-      setLoadingMore(true);
-    } else {
-      setLoading(true);
-    }
+  const fetchPopularMovies = useCallback(async (page = 1) => {
+    setLoading(true);
+    setError(null);
     
     try {
-      const data = await getPopularMovies(currentPage);
-      setMovies(prevMovies => 
-        currentPage === 1 ? data.results : [...prevMovies, ...data.results]
-      );
+      const data = await getPopularMovies(page);
+      setMovies(data.results);
       setTotalPages(data.total_pages);
-      setError(null);
+      setTotalResults(data.total_results);
+      
+      // Scroll to top when page changes
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       let errorMessage = 'Failed to fetch movies.';
       
@@ -51,34 +45,36 @@ function HomePage() {
       console.error('Error fetching movies:', err);
     } finally {
       setLoading(false);
-      setLoadingMore(false);
     }
+  }, []);
+
+  useEffect(() => {
+    fetchPopularMovies(currentPage);
+  }, [currentPage, fetchPopularMovies]);
+
+  const handlePageChange = (newPage) => {
+    setCurrentPage(newPage);
   };
 
   const handleRetry = () => {
-    setError(null);
-    setCurrentPage(1);
-    fetchPopularMovies();
+    fetchPopularMovies(currentPage);
   };
 
-  const handleLoadMore = () => {
-    if (currentPage < totalPages && !loadingMore) {
-      setCurrentPage(prev => prev + 1);
-    }
-  };
-
-  // Show loading skeletons for initial load
+  // Show loading skeletons
   if (loading) {
     return (
       <div className="home-page">
         <div className="hero-section">
           <h1>Welcome to MovieBrowser</h1>
           <p>Discover the latest and greatest movies</p>
-          <div className="search-bar-skeleton"></div>
         </div>
         
         <div className="movies-section">
-          <h2>Popular Movies</h2>
+          <div className="section-header">
+            <h2>Popular Movies</h2>
+            <div className="results-count-skeleton"></div>
+          </div>
+          
           <div className="movies-grid">
             {[...Array(20)].map((_, index) => (
               <MovieCardSkeleton key={index} />
@@ -89,7 +85,7 @@ function HomePage() {
     );
   }
 
-  // Show error display if there's an error
+  // Show error
   if (error) {
     return (
       <ErrorDisplay 
@@ -108,7 +104,12 @@ function HomePage() {
       </div>
 
       <div className="movies-section">
-        <h2>Popular Movies</h2>
+        <div className="section-header">
+          <h2>Popular Movies</h2>
+          <span className="results-count">
+            {totalResults.toLocaleString()} movies available
+          </span>
+        </div>
         
         {movies.length === 0 ? (
           <div className="no-results">
@@ -125,25 +126,11 @@ function HomePage() {
               ))}
             </div>
 
-            {/* Load More Button with Loading State */}
-            {currentPage < totalPages && (
-              <div className="load-more-container">
-                <button 
-                  onClick={handleLoadMore}
-                  disabled={loadingMore}
-                  className="load-more-btn"
-                >
-                  {loadingMore ? (
-                    <>
-                      <span className="spinner-small"></span>
-                      Loading more...
-                    </>
-                  ) : (
-                    'Load More Movies →'
-                  )}
-                </button>
-              </div>
-            )}
+            <Pagination 
+              currentPage={currentPage}
+              totalPages={totalPages}
+              onPageChange={handlePageChange}
+            />
           </>
         )}
       </div>
